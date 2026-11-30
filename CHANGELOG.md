@@ -1,0 +1,25 @@
+# Changelog
+
+## 1.0.8
+
+- Added the custom controller HUD and its settings to all classes. Other classes use WoW's native action pages and stance slots.
+- Added an account-wide **Druid Only** option, disabled by default.
+- Added a warning in Settings when gamepad support or the Gamepad interface is disabled.
+- Retained Druid form layouts, separate Prowl actions, and drag-and-drop editing with the game's pickup modifier.
+
+## 1.0.7
+
+- Made the addon's Settings category visible on all classes.
+
+## 1.0.6
+
+- Renamed the addon to **Druid Gamepad Layers** and kept the existing installation folder and character settings.
+
+## 1.0.5
+
+- Added a local chat and sound alert when WoW blocks an addon action in gamepad mode. The chat message names the addon reported by WoW and suggests `/reload` if controls stop responding.
+
+## 1.0.4 and earlier
+
+- Added illustrated settings, stock and split HUD layouts, spacing and focus controls, trigger prompts, and contextual interaction icons.
+- Added Druid action sets for Cat Form, Bear Form, and Prowl, with independent caster assignments on the first two controller pages.
