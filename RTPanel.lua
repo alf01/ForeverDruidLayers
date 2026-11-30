@@ -1,0 +1,501 @@
+local _, addon = ...
+
+local panels = {}
+local axes = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } }
+local styles = {
+    Left = { size = 32, grow = 8, x = 34, y = 17, spreadX = 10, spreadY = 6, stockPushX = -17 },
+    Right = { size = 30, grow = 8, x = 30, y = 18, spreadX = 8, spreadY = 5, stockPushX = 15, round = true },
+}
+local groupAxes = {
+    leftBar = { -1, 0 }, rightBar = { 1, 0 }, topBar = { 0, 1 }, bottomBar = { 0, -1 },
+}
+local focusSpeed = 1.3
+local circleMask = [[Interface\CharacterFrame\TempPortraitAlphaMask]]
+
+local function secret(value)
+    return issecretvalue and issecretvalue(value)
+end
+
+local function actionSlot(source)
+    local slot = source:GetID()
+    if not secret(slot) and type(slot) == "number" and C_GamepadUI.IsValidGamepadActionStorageSlotIndex(slot) then
+        return slot
+    end
+end
+
+local function editableSlot(button)
+    if not InCombatLockdown() and button.visible and button:IsVisible() and button.source:IsVisible() then
+        -- The form or page may have changed since the previous render.
+        return actionSlot(button.source)
+    end
+end
+
+local function pickupAction(button)
+    local slot = editableSlot(button)
+    if slot and (not Settings.GetValue("lockActionBars") or IsModifiedClick("PICKUPACTION")) then
+        PickupAction(slot, IsAnyIconSelectorPopupFrameShown())
+    end
+end
+
+local function receiveAction(button)
+    local slot = editableSlot(button)
+    if slot then
+        local cursorType = GetCursorInfo()
+        if not secret(cursorType) and cursorType then PlaceAction(slot) end
+    end
+end
+
+local function atlasLayer(parent, layer, level, atlas, outset)
+    local region = parent:CreateTexture(nil, layer, nil, level)
+    region:SetAtlas(atlas)
+    region:SetPoint("TOPLEFT", -outset, outset)
+    region:SetPoint("BOTTOMRIGHT", outset, -outset)
+    return region
+end
+
+local function mirrorAtlas(region, source, alpha, useAtlasSize)
+    local atlas = source and source:GetAtlas()
+    if secret(atlas) or not atlas then
+        region:Hide()
+        return
+    end
+    if region:GetAtlas() ~= atlas then region:SetAtlas(atlas, useAtlasSize) end
+    region:SetShown(source:IsShown())
+    region:SetAlpha(alpha or source:GetAlpha())
+end
+
+local function updateCooldown(button, slot)
+    local cooldown = button.cooldown
+    if not slot then
+        cooldown:Clear()
+    elseif cooldown.SetCooldownFromDurationObject and C_ActionBar.GetActionCooldownDuration then
+        cooldown:SetCooldownFromDurationObject(C_ActionBar.GetActionCooldownDuration(slot))
+    else
+        local info = C_ActionBar.GetActionCooldown(slot)
+        if info and not secret(info) and not secret(info.isActive) and info.isActive
+            and not secret(info.startTime) and not secret(info.duration) and not secret(info.modRate) then
+            cooldown:SetCooldown(info.startTime, info.duration, info.modRate)
+        else
+            cooldown:Clear()
+        end
+    end
+end
+
+local function refreshAction(button, slot)
+    local texture = slot and C_ActionBar.GetActionTexture(slot)
+    if secret(texture) then texture = nil end
+    button.icon:SetTexture(texture or nil)
+    local count = texture and C_ActionBar.GetActionDisplayCount(slot)
+    button.count:SetText(not secret(count) and count or "")
+    local usable = texture and C_ActionBar.IsUsableAction(slot)
+    button.icon:SetDesaturated(not secret(usable) and usable == false)
+    if button.cooldownDirty or button.slot ~= slot then
+        updateCooldown(button, texture and slot or nil)
+        button.cooldownDirty = false
+    end
+    button.slot = slot
+end
+
+local function createButton(parent, owner, source, side, index, special)
+    local style = styles[side]
+    local axisX, axisY = unpack(axes[index])
+    local button = CreateFrame("Button", nil, parent, not special and "SecureActionButtonTemplate" or nil)
+    button:SetSize(style.size, style.size)
+    button:SetPoint("CENTER", parent, "CENTER", axisX * style.x, axisY * style.y)
+    button:EnableMouse(not special)
+    if not special then
+        button:SetAttribute("useOnKeyDown", false)
+        button:SetAttribute("fdl-face", index)
+        button:RegisterForClicks("LeftButtonUp")
+        button:RegisterForDrag("LeftButton", "RightButton")
+        button:SetScript("OnDragStart", pickupAction)
+        button:SetScript("OnReceiveDrag", receiveAction)
+        owner:SetFrameRef("source"..index, source)
+        SecureHandlerWrapScript(button, "PreClick", owner, [[
+            local source = control:GetFrameRef("source"..self:GetAttribute("fdl-face"))
+            local slot = source:GetID()
+            self:SetAttribute("type", source:IsVisible() and slot and slot > 0 and "action" or nil)
+            self:SetAttribute("action", slot)
+            self:SetAttribute("checkfocuscast", not (IsModifiedClick("FOCUSCAST") and not UnitExists("focus")))
+        ]])
+    end
+
+    -- Animate the artwork on an unprotected child. The action button and its
+    -- hit target stay on the stable group anchor throughout combat.
+    local art = CreateFrame("Frame", nil, button)
+    art:SetSize(style.size, style.size)
+    art:SetPoint("CENTER", button, "CENTER", 0, 0)
+    button.art, button.style = art, style
+    button.axisX, button.axisY, button.press = axisX, axisY, 0
+    local shape = style.round and "Circle" or "Square"
+    local prefix = "gamepad-actionbar-"..shape:lower().."slot-"
+    button.shadow = atlasLayer(art, "BACKGROUND", -2, prefix.."dropshadow", 4)
+    button.focusShadow = atlasLayer(art, "BACKGROUND", -1,
+        "gamepad-actionbar-focus-bg-"..(style.round and "circ" or "square"), 13)
+    button.nativeFocus = source[shape.."ShadowFocus"]
+    button.background = art:CreateTexture(nil, "BORDER")
+    button.background:SetAllPoints(art)
+    local icon = art:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints(art)
+    local mask = art:CreateMaskTexture()
+    mask:SetAtlas(shape.."Mask")
+    mask:SetPoint("TOPLEFT", 3, -3)
+    mask:SetPoint("BOTTOMRIGHT", -3, 3)
+    icon:AddMaskTexture(mask)
+    button.icon = icon
+
+    local cooldown = CreateFrame("Cooldown", nil, art, "CooldownFrameTemplate")
+    cooldown:SetAllPoints(icon)
+    cooldown:SetDrawEdge(false)
+    button.cooldown = cooldown
+    local foreground = CreateFrame("Frame", nil, art)
+    foreground:SetAllPoints()
+    foreground:SetFrameLevel(cooldown:GetFrameLevel() + 1)
+    button.border = atlasLayer(foreground, "ARTWORK", 0, prefix.."border-normal", 0)
+    button.checked = atlasLayer(foreground, "OVERLAY", 0, prefix.."border-selected", 4)
+    button.permabound = foreground:CreateTexture(nil, "OVERLAY", nil, 1)
+    button.permabound:SetPoint("TOPLEFT", 3, -2)
+    button.permabound:SetPoint("BOTTOMRIGHT", -2, 3)
+    button.glyph = foreground:CreateTexture(nil, "OVERLAY", nil, 2)
+    button.glyph:SetSize(15, 15)
+    button.glyph:SetPoint("TOPRIGHT", style.round and 0 or -1, -1)
+    local count = foreground:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    count:SetPoint("BOTTOM", art, "BOTTOM", 0, 3)
+    button.count = count
+    button.highlight = atlasLayer(foreground, "ARTWORK", 1, prefix.."border-pressed", 0)
+    local readyFlash = foreground:CreateTexture(nil, "ARTWORK", nil, 1)
+    readyFlash:SetAllPoints(icon)
+    readyFlash:Hide()
+    button.readyFlash = readyFlash
+    button.source = source
+    if special then
+        button.special = true
+        button.overlay = art:CreateTexture(nil, "ARTWORK", nil, 1)
+        button.overlay:SetAllPoints(icon)
+    end
+    if style.round then
+        cooldown:SetSwipeTexture(circleMask)
+    end
+    if button.overlay then button.overlay:AddMaskTexture(mask) end
+    button.cooldownDirty = true
+    button:SetScript("OnEnter", function(self)
+        if not self.slot or self:GetAlpha() == 0 then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetAction(self.slot)
+    end)
+    button:SetScript("OnLeave", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    return button
+end
+
+local function approach(value, goal, step)
+    if value < goal then return math.min(value + step, goal) end
+    return math.max(value - step, goal)
+end
+
+local function animate(button, panel, ease, elapsed, canUpdateHitRect)
+    local source = button.source
+    local pressed = source:GetButtonState() == "PUSHED" or button:GetButtonState() == "PUSHED"
+    button.press = approach(button.press, pressed and 1 or 0, elapsed / (pressed and 0.04 or 0.085))
+    local checked = source.GetChecked and source:GetChecked()
+    checked = not secret(checked) and checked == true
+    local flash = source.CooldownFlash
+    local flashAlpha = flash and flash:IsShown() and flash:GetAlpha()
+    flashAlpha = not secret(flashAlpha) and flashAlpha or 0
+    if button.drawnFlash ~= flashAlpha then
+        button.drawnFlash = flashAlpha
+        button.readyFlash:SetAlpha(flashAlpha)
+        button.readyFlash:SetShown(flashAlpha > 0)
+    end
+    if flashAlpha > 0 and flash.Flipbook then
+        button.readyFlash:SetTexture(flash.Flipbook:GetTexture())
+        button.readyFlash:SetTexCoord(flash.Flipbook:GetTexCoord())
+    end
+    if button.nativeFocus then
+        button.focusShadow:SetShown(button.nativeFocus:IsShown())
+        button.focusShadow:SetAlpha(button.nativeFocus:GetAlpha())
+        button.shadow:SetShown(not button.nativeFocus:IsShown())
+    else
+        button.focusShadow:SetAlpha(panel.focus * 0.4)
+        button.shadow:SetAlpha(1 - panel.focus)
+    end
+    button.checked:SetShown(checked or (source.CheckedTexture and source.CheckedTexture:IsShown()) or false)
+    local press = button.press
+    if ease == button.drawnFocus and press == button.drawnPress and checked == button.drawnChecked
+        and not (canUpdateHitRect and button.hitRectDirty) then return end
+    button.drawnFocus, button.drawnPress, button.drawnChecked = ease, press, checked
+    local style, art = button.style, button.art
+    local size = style.size + style.grow * ease - 3 * press
+    art:SetSize(size, size)
+    local x = (button.axisX * style.spreadX + panel.pushX) * ease
+    local y = (button.axisY * style.spreadY + panel.pushY) * ease - 2 * press
+    art:SetPoint("CENTER", button, "CENTER", x, y)
+    if not button.special then
+        if canUpdateHitRect then
+            local inset = (style.size - size) / 2
+            button:SetHitRectInsets(inset + x, inset - x, inset - y, inset + y)
+        end
+        button.hitRectDirty = not canUpdateHitRect
+    end
+    button.highlight:SetAlpha(press)
+    button.highlight:SetShown(press > 0)
+end
+
+local function updateFocusBackdrop(panel, ease)
+    local backdrop = panel.focusBackdrop
+    if not backdrop then return end
+    local state = panel.focusBackdropSource
+    local source = state.texture
+    local alpha = source:GetAlpha()
+    local replacesStock = panel.hasVisibleButtons or (panel.sibling and panel.sibling.hasVisibleButtons)
+    if not secret(alpha) then
+        if replacesStock and alpha > 0 then
+            state.alpha = alpha
+            source:SetAlpha(0)
+        elseif not replacesStock and state.alpha then
+            if alpha == 0 then source:SetAlpha(state.alpha) end
+            state.alpha = nil
+        end
+    end
+    if not panel.hasVisibleButtons or not state.alpha then
+        backdrop:Hide()
+        return
+    end
+    mirrorAtlas(backdrop, source, state.alpha)
+    if panel.drawnBackdropFocus ~= ease then
+        local style = panel.buttons[1].style
+        local size = style.size + style.grow * ease
+        backdrop:SetSize(size + 2 * (style.x + style.spreadX * ease) + 44,
+            size + 2 * (style.y + style.spreadY * ease) + 36)
+        backdrop:SetPoint("CENTER", panel, "CENTER", panel.pushX * ease, panel.pushY * ease)
+        panel.drawnBackdropFocus = ease
+    end
+end
+
+local function drawObjectCursor(texture)
+    local object = UnitIsGameObject("softinteract")
+    if secret(object) or not object then return false end
+    local inRange = UnitIsInInteractRange("softinteract")
+    local loot = UnitHasLootInteraction("softinteract")
+    if secret(inRange) or not inRange or secret(loot) or loot then return false end
+    if C_PetInfo.IsPetOrderMoveToPending() then return false end
+    -- Use the game's cursor renderer for objects such as fishing bobbers.
+    local hasCursor = SetUnitCursorTexture(texture, "softinteract", nil, nil, false)
+    if secret(hasCursor) or not hasCursor then
+        texture:SetTexture([[Interface\Cursor\Interact]])
+        texture:SetTexCoord(0, 1, 0, 1)
+    end
+    return true
+end
+
+local function refreshSpecialTexture(texture, source, unit, interactionButton)
+    local visible = source and source:IsShown()
+    texture:SetShown(not not visible)
+    if not visible then return end
+    if interactionButton and drawObjectCursor(texture) then return end
+    local atlas = source:GetAtlas()
+    if not secret(atlas) and atlas and atlas ~= "" then
+        texture:SetAtlas(atlas)
+    elseif not secret(unit) and type(unit) == "string" and UnitExists(unit) then
+        SetPortraitTexture(texture, unit)
+    else
+        texture:SetTexture(source:GetTexture())
+        if source.GetTexCoord then texture:SetTexCoord(source:GetTexCoord()) end
+    end
+end
+
+local function updatePanel(frame, elapsed)
+    frame.elapsed = frame.elapsed + elapsed
+    local refresh = frame.elapsed >= 0.05
+    if refresh then frame.elapsed = 0 end
+    local fallback = false
+    for _, button in ipairs(frame.buttons) do
+        local source = button.source
+        if source.IsPopupOpen and source:IsPopupOpen() then fallback = true end
+    end
+    local focused = frame:GetParent():GetWidth() > 235
+    frame.focus = approach(frame.focus, focused and 1 or 0, elapsed * focusSpeed / (focused and 0.12 or 0.15))
+    local ease = frame.focus * frame.focus * (3 - 2 * frame.focus) * frame.focusGrowth
+    local canUpdateHitRect = not InCombatLockdown()
+    frame.hasVisibleButtons = false
+    for _, button in ipairs(frame.buttons) do
+        local source = button.source
+        local slot = actionSlot(source)
+        local visible = (button.special or slot ~= nil) and not fallback and source:IsShown()
+        if button.special then
+            if refresh or button.visible ~= visible then
+                refreshSpecialTexture(button.icon, source.SpecialActionIcon, source:GetAttribute("unit"), button.interaction)
+                refreshSpecialTexture(button.overlay, source.IconOverlay)
+            end
+        elseif refresh or button.slot ~= slot or button.cooldownDirty then
+            refreshAction(button, slot)
+        end
+        if refresh or button.visible ~= visible then
+            mirrorAtlas(button.background, source.SlotArt)
+            mirrorAtlas(button.permabound, source.PermaboundOverlay)
+            local glyph = source.ButtonIcon
+            if glyph and glyph:IsShown() and not button.nativeGlyph then
+                for _, region in ipairs({ glyph:GetRegions() }) do
+                    if region:IsObjectType("Texture") and region:GetAtlas() then
+                        button.nativeGlyph = region
+                        break
+                    end
+                end
+            end
+            mirrorAtlas(button.glyph, glyph and glyph:IsShown() and button.nativeGlyph)
+        end
+        local alpha = source:GetAlpha()
+        if visible and not secret(alpha) and alpha > 0 then
+            button.sourceAlpha = alpha
+            source:SetAlpha(0)
+        elseif not visible and button.sourceAlpha and not secret(alpha) then
+            if alpha == 0 then source:SetAlpha(button.sourceAlpha) end
+            button.sourceAlpha = nil
+        end
+        local ownAlpha = visible and (button.sourceAlpha or 1) or 0
+        if button:GetAlpha() ~= ownAlpha then button:SetAlpha(ownAlpha) end
+        button.visible = visible
+        frame.hasVisibleButtons = frame.hasVisibleButtons or visible
+        animate(button, frame, ease, elapsed, canUpdateHitRect)
+    end
+    updateFocusBackdrop(frame, ease)
+end
+
+function addon.CreateHUDGroup(bar, side, origin, special, direction, split)
+    local owner = not special and CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
+    local panel = CreateFrame("Frame", nil, bar)
+    panel:SetSize(1, 1)
+    panel.origin, panel.direction = origin, direction
+    panel.offsetX, panel.offsetY = side == "Left" and -58 or 55, 0
+    panel:SetPoint("CENTER", origin, "CENTER", panel.offsetX, panel.offsetY)
+    panel:SetFrameLevel(bar:GetFrameLevel() + 6)
+    local axis = groupAxes[direction]
+    if split then
+        panel.pushX, panel.pushY = axis and axis[1] * 4 or 0, axis and axis[2] * 5 or 0
+    else
+        panel.pushX, panel.pushY = styles[side].stockPushX, 0
+    end
+    panel.focus = bar:GetWidth() > 235 and 1 or 0
+    panel.focusGrowth = 1
+    panel.buttons = {}
+    for index = 1, 4 do
+        panel.buttons[index] = createButton(panel, owner, bar[side]["ActionButton"..index], side, index, special)
+    end
+    if special and side == "Right" and bar == GamepadMainActionBarFrame.PageUnit.actionBars.topBar then
+        panel.buttons[1].interaction = true
+    end
+    panels[bar] = panels[bar] or {}
+    if bar.BackgroundFocus then
+        local sibling = panels[bar][side == "Left" and "Right" or "Left"]
+        panel.focusBackdrop = panel:CreateTexture(nil, "BACKGROUND")
+        panel.focusBackdropSource = sibling and sibling.focusBackdropSource or { texture = bar.BackgroundFocus }
+        panel.sibling = sibling
+        if sibling then sibling.sibling = panel end
+    end
+    panels[bar][side] = panel
+    panel.elapsed = 0
+    panel:SetScript("OnUpdate", updatePanel)
+    if not special then
+        panel:SetScript("OnEvent", function(self)
+            for _, button in ipairs(self.buttons) do button.cooldownDirty = true end
+        end)
+        panel:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+        panel:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
+        panel:RegisterEvent("SPELL_UPDATE_CHARGES")
+    end
+    updatePanel(panel, 0)
+end
+
+function addon.ApplyHUDSpacing(split, compact, separation, spread, axisBalance, focusGrowth)
+    if InCombatLockdown() then return end
+    local horizontalSpread = spread + axisBalance
+    local verticalSpread = spread - axisBalance
+    for bar, sides in pairs(panels) do
+        for side, panel in pairs(sides) do
+            local direction = panel.direction
+            if direction == "stanceBar" then
+                local parent = bar:GetParent()
+                local host = parent and panels[parent.Bar]
+                direction = host and host[side].direction or "topBar"
+            end
+            local axisX, axisY = unpack(groupAxes[direction])
+            local sideSign = side == "Left" and -1 or 1
+            local clusterSign = sideSign
+            if compact then
+                axisX, axisY = 0, 0
+            elseif not split and axisX ~= 0 then
+                clusterSign, axisX = axisX, sideSign
+            end
+            local baseX = side == "Left" and -58 or 55
+            local x = baseX + clusterSign * separation / 2 + axisX * horizontalSpread
+            local y = axisY * verticalSpread
+            panel.focusGrowth = 1 + focusGrowth / 10
+            if x ~= panel.offsetX or y ~= panel.offsetY then
+                panel:SetPoint("CENTER", panel.origin, "CENTER", x, y)
+                panel.offsetX, panel.offsetY = x, y
+            end
+        end
+    end
+end
+
+function addon.GetHUDGroupPromptAnchor(bar, side, index)
+    local panel = panels[bar] and panels[bar][side]
+    local button = panel and panel.buttons[index or 4]
+    if button and button.visible and button.art:IsVisible() then return button.art end
+end
+
+local shoulderBars = { "friendlyTargetingBar", "hostileTargetingBar", "shortcutsBar", "stanceBar", "topBar" }
+
+function addon.CreateHUDShoulderPrompts(watcher, unit)
+    local prompts = {}
+    for _, side in ipairs({ "Left", "Right" }) do
+        local layers = {}
+        for _, name in ipairs({ "Background", "Icon", "Highlight" }) do
+            local source = unit[side.."Shoulder"..name]
+            if not source then return end
+            layers[#layers + 1] = { source = source, alpha = source:GetAlpha() }
+        end
+        prompts[side] = layers
+    end
+    for _, layers in pairs(prompts) do
+        local frame = CreateFrame("Frame", nil, watcher)
+        for index, layer in ipairs(layers) do
+            layer.texture = frame:CreateTexture(nil, index == 3 and "OVERLAY" or "ARTWORK", nil, index - 1)
+            if index > 1 then layer.texture:SetPoint("CENTER", layers[1].texture) end
+        end
+        layers.frame = frame
+        layers[1].texture:SetPoint("BOTTOM", frame, "BOTTOM")
+        frame:SetSize(1, 1)
+        frame:Hide()
+    end
+    return function()
+        local bars = unit.actionBars
+        for side, layers in pairs(prompts) do
+            local target = nil
+            for _, name in ipairs(shoulderBars) do
+                local bar = bars[name]
+                if bar and bar:IsVisible() and (name ~= "stanceBar" or bar:GetParent() == bars.topBar:GetParent()) then
+                    target = addon.GetHUDGroupPromptAnchor(bar, side, 2)
+                    if target then break end
+                end
+            end
+            for _, layer in ipairs(layers) do
+                local source, texture = layer.source, layer.texture
+                local alpha = source:GetAlpha()
+                if target and not secret(alpha) then
+                    if not layers.anchor or alpha > 0 then layer.alpha = alpha end
+                    mirrorAtlas(texture, source, layer.alpha, true)
+                    if alpha ~= 0 then source:SetAlpha(0) end
+                elseif layers.anchor and not secret(alpha) and alpha == 0 then
+                    source:SetAlpha(layer.alpha)
+                end
+            end
+            if target ~= layers.anchor then
+                layers.anchor = target
+                layers.frame:SetShown(target ~= nil)
+                if target then layers.frame:SetPoint("BOTTOM", target, "TOP", 0, 9) end
+            end
+        end
+    end
+end

@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Druid Gamepad Layers
+## Notes: Custom gamepad HUD and Druid form layers for WoW Forever
+## Version: 1.0.8
+## SavedVariables: ForeverDruidLayersAccountDB
+## SavedVariablesPerCharacter: ForeverDruidLayersDB
+
+Core.lua
+Storage.lua
+Geometry.lua
+RTPanel.lua
+UI.lua
+Alerts.lua
