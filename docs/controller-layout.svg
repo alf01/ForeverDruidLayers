@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="348" viewBox="0 0 640 348" role="img" aria-labelledby="title desc">
+  <title id="title">Druid Gamepad Layers split layout</title>
+  <desc id="desc">For LT, RT, and LT plus RT, the D-pad stays on the left and the form-changing ABXY group is on the right.</desc>
+  <defs>
+    <g id="dpad" fill="#2d353e" stroke="#8497a8" stroke-width="1.5">
+      <rect x="-10" y="-34" width="20" height="20" rx="5"/>
+      <rect x="-34" y="-10" width="20" height="20" rx="5"/>
+      <rect x="14" y="-10" width="20" height="20" rx="5"/>
+      <rect x="-10" y="14" width="20" height="20" rx="5"/>
+      <g fill="none" stroke="#d8e0e6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m-4-23 4-4 4 4m-27 19-4 4 4 4m46-8 4 4-4 4m-27 19 4 4 4-4"/>
+      </g>
+    </g>
+    <g id="abxy" fill="#372417" stroke="#ff9d49" stroke-width="1.5">
+      <circle cy="-24" r="10"/>
+      <circle cx="-24" r="10"/>
+      <circle cx="24" r="10"/>
+      <circle cy="24" r="10"/>
+      <g fill="#ffe0bf" stroke="none" font-size="12" font-weight="700" text-anchor="middle">
+        <text y="-20">Y</text><text x="-24" y="4">X</text>
+        <text x="24" y="4">B</text><text y="28">A</text>
+      </g>
+    </g>
+  </defs>
+  <rect width="640" height="348" rx="18" fill="#181a1e"/>
+  <g font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle">
+    <g font-size="19" font-weight="650">
+      <text x="112" y="36" fill="#e1e9ef">D-pad</text>
+      <text x="320" y="36" fill="#e1e9ef">Hold</text>
+      <text x="528" y="36" fill="#ffc492">ABXY</text>
+    </g>
+    <text x="528" y="57" fill="#ffc492" font-size="14">Switches with form</text>
+    <g fill="#22252b">
+      <rect x="22" y="70" width="596" height="80" rx="10"/>
+      <rect x="22" y="160" width="596" height="80" rx="10"/>
+      <rect x="22" y="250" width="596" height="80" rx="10"/>
+    </g>
+    <use href="#dpad" x="112" y="110"/>
+    <use href="#dpad" x="112" y="200"/>
+    <use href="#dpad" x="112" y="290"/>
+    <use href="#abxy" x="528" y="110"/>
+    <use href="#abxy" x="528" y="200"/>
+    <use href="#abxy" x="528" y="290"/>
+    <g fill="#f2f3f5" font-size="20" font-weight="700">
+      <text x="320" y="117">LT</text>
+      <text x="320" y="207">RT</text>
+      <text x="320" y="297">LT + RT</text>
+    </g>
+  </g>
+</svg>

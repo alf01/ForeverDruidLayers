@@ -1,18 +1,27 @@
 # Druid Gamepad Layers
 
-<img src="docs/project-icon.png" width="112" alt="Orange controller with a Druid paw print" />
+<img src="docs/project-icon.png" width="88" alt="Orange controller with a Druid paw print" />
 
-Druid Gamepad Layers adds a configurable controller HUD to **WoW Forever**. Use the familiar stock layout or split the D-pad and ABXY buttons across the screen. Druids can assign separate actions for Cat Form, Bear Form, and Prowl. On other classes, the HUD follows WoW's action pages and stance slots.
+Separate action bars for **Cat Form, Bear Form, and Prowl** in WoW Forever's built-in gamepad interface.
+
+## What it does
+
+- **Separate Cat and Prowl bars.** Assign different spells for regular Cat Form and while prowling.
+- **Twelve buttons that switch with form.** The default setup switches ABXY on **LT**, **RT**, and **LT + RT**.
+- **Split Layout.** Put the D-pad groups on the left and the ABXY groups on the right.
+- **Spacing controls.** Bring the two sides closer together or spread out the groups on each side.
+
+![Split Layout diagram. Each trigger combination shows D-pad on the left and form-changing ABXY on the right.](docs/controller-layout.svg)
 
 ## Setup
 
-1. Install the addon so `Interface/AddOns/ForeverDruidLayers/` contains `ForeverDruidLayers.toc`.
+1. Install the addon from [CurseForge](https://www.curseforge.com/wow/addons/druid-gamepad-layers).
 2. Enable gamepad support and select the Gamepad interface in WoW.
-3. Open **Options → AddOns → Druid Gamepad Layers**. The **Druid Only** checkbox applies across your characters and is off by default.
+3. Open **Options → AddOns → Druid Gamepad Layers**. Choose **Split Layout (Custom HUD)** to use the layout above.
 
-The HUD supports drag-and-drop editing outside combat. Locked bars use the game's action pickup modifier. Block alerts show which addon WoW named and suggest `/reload` if controls stop responding.
+The custom HUD also works on other classes and follows their normal action pages and stances. Turn on **Druid Only** to limit the addon to your Druids.
 
-- [CurseForge project](https://www.curseforge.com/wow/addons/druid-gamepad-layers)
+- [Detailed settings guide](docs/settings.md)
 - [Changelog](CHANGELOG.md)
 - [Open ideas and checks](ROADMAP.md)
 - [Report an issue](https://github.com/alf01/ForeverDruidLayers/issues)
