@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.16
+
+- Icons no longer stick out slightly around their frames in the custom HUD.
+
 ## 1.0.15
 
 - Fixed the class wheel button flashing on its stock spot while the wheel is used with **Side Separation**. A copy of the button is shown while the wheel is closed, in and out of combat.

@@ -58,6 +58,18 @@ local function atlasLayer(parent, layer, level, atlas, outset)
     return region
 end
 
+-- The native masks cut off everything outside their own edge. Without that
+-- mode a sliver of the icon shows around the frame.
+local maskClip = "CLAMPTOBLACKADDITIVE"
+local function addIconMask(art, icon, atlas)
+    local mask = art:CreateMaskTexture()
+    if not pcall(mask.SetAtlas, mask, atlas, false, nil, nil, maskClip, maskClip) then mask:SetAtlas(atlas) end
+    mask:SetPoint("TOPLEFT", 3, -3)
+    mask:SetPoint("BOTTOMRIGHT", -3, 3)
+    icon:AddMaskTexture(mask)
+    return mask
+end
+
 local function mirrorAtlas(region, source, alpha, useAtlasSize)
     local atlas = source and source:GetAtlas()
     if secret(atlas) or not atlas then
@@ -182,11 +194,7 @@ local function createButton(parent, owner, source, side, index, special)
     button.background:SetAllPoints(art)
     local icon = art:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints(art)
-    local mask = art:CreateMaskTexture()
-    mask:SetAtlas(shape.."Mask")
-    mask:SetPoint("TOPLEFT", 3, -3)
-    mask:SetPoint("BOTTOMRIGHT", -3, 3)
-    icon:AddMaskTexture(mask)
+    local mask = addIconMask(art, icon, shape.."Mask")
     button.icon = icon
 
     local cooldown = CreateFrame("Cooldown", nil, art, "CooldownFrameTemplate")
@@ -689,11 +697,7 @@ function addon.CreateWheelArt(parent, source)
     background:SetAllPoints(art)
     local icon = art:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints(art)
-    local mask = art:CreateMaskTexture()
-    mask:SetAtlas("CircleMask")
-    mask:SetPoint("TOPLEFT", 3, -3)
-    mask:SetPoint("BOTTOMRIGHT", -3, 3)
-    icon:AddMaskTexture(mask)
+    addIconMask(art, icon, "CircleMask")
     atlasLayer(art, "OVERLAY", 0, prefix.."border-normal", 0)
     local checked = atlasLayer(art, "OVERLAY", 1, prefix.."border-selected", 4)
     local arrow = art:CreateTexture(nil, "OVERLAY", nil, 2)
