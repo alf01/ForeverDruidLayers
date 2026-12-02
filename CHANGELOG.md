@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.13
+
+- The custom HUD now redraws when something changes. One shared handler replaces a handler per button group, and idle groups use game events with a slow backup check.
+- Added `/fdlperf`, which measures the addon for 10 seconds and prints the time spent by buttons, prompts, class wheels and events.
+
 ## 1.0.12
 
 - Form buttons repaint as soon as a form or Prowl change is reported. Icons that arrive a few frames later are picked up on their first available frame.

@@ -247,19 +247,22 @@ local function createClassWheelLayout(unit)
         end
     ]])
     RegisterStateDriver(driver, "fdlwheelcheck", "[combat] 1; 0")
-    driver:SetScript("OnUpdate", function()
-        if InCombatLockdown() or not driver:GetAttribute("shifted") then return end
-        for side, entry in pairs(entries) do
-            if entry.button:IsVisible() and not entry.button:IsPopupOpen() then
-                local _, relative, _, x = entry.button:GetPoint(1)
-                if relative ~= origin or x ~= driver:GetAttribute(side.."X") then
-                    driver:Execute(positionClassWheels)
-                    break
-                end
+    local layout = { driver = driver, entries = entries, origin = origin }
+    local poller = CreateFrame("Frame", nil, driver)
+    poller:SetScript("OnUpdate", function()
+        if not layout.shifted or InCombatLockdown() then return end
+        for _, entry in pairs(entries) do
+            local _, relative, _, x = entry.button:GetPoint(1)
+            if (relative ~= origin or x ~= entry.shiftedX)
+                and entry.button:IsVisible() and not entry.button:IsPopupOpen() then
+                driver:Execute(positionClassWheels)
+                break
             end
         end
     end)
-    return { driver = driver, entries = entries, origin = origin }
+    addon.perfSections = addon.perfSections or {}
+    addon.perfSections[#addon.perfSections + 1] = { "class wheels", poller, "OnUpdate" }
+    return layout
 end
 
 function addon.ApplyClassWheelSpacing(unit, separation)
@@ -270,10 +273,12 @@ function addon.ApplyClassWheelSpacing(unit, separation)
     layout.separation = separation
     for side, entry in pairs(layout.entries) do
         local x = (side == "Left" and -1 or 1) * separation / 2
-        layout.driver:SetAttribute(side.."X", entry.x + x)
+        entry.shiftedX = entry.x + x
+        layout.driver:SetAttribute(side.."X", entry.shiftedX)
         entry.prompt:SetPoint("CENTER", layout.origin, "CENTER", entry.promptX + x, entry.promptY)
     end
-    layout.driver:SetAttribute("shifted", separation ~= 0)
+    layout.shifted = separation ~= 0
+    layout.driver:SetAttribute("shifted", layout.shifted)
     layout.driver:Execute(positionClassWheels)
 end
 
@@ -614,8 +619,12 @@ local function refresh(screen, split, ownPanels)
         local updateShoulders = ownPanels and addon.CreateHUDShoulderPrompts
             and addon.CreateHUDShoulderPrompts(watcher, unit)
         local repairs = screen == GamepadMainActionBarFrame and split and not ownPanels and {} or nil
-        local promptElapsed = 0
+        local promptElapsed, promptHot = 0, 0
+        local leftHeld, rightHeld = unit.LeftShoulderHighlight, unit.RightShoulderHighlight
+        local leftShown, rightShown
         if ownPanels then
+            addon.perfSections = addon.perfSections or {}
+            addon.perfSections[#addon.perfSections + 1] = { "prompts", watcher, "OnUpdate" }
             watcher:RegisterEvent("MODIFIER_STATE_CHANGED")
             watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
             watcher:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -624,9 +633,20 @@ local function refresh(screen, split, ownPanels)
         watcher:SetScript("OnUpdate", function(_, elapsed)
             if ownPanels then
                 promptElapsed = promptElapsed + elapsed
-                if promptElapsed < 0.05 and not addon.hudPromptsDirty then return end
+                -- LB and RB light up without an event of their own.
+                local left, right = leftHeld and leftHeld:IsShown(), rightHeld and rightHeld:IsShown()
+                if left ~= leftShown or right ~= rightShown then
+                    leftShown, rightShown = left, right
+                    addon.hudPromptsDirty = true
+                end
+                if addon.hudPromptsDirty then
+                    addon.hudPromptsDirty = false
+                    promptHot = 0.5
+                else
+                    if promptHot > 0 then promptHot = promptHot - elapsed end
+                    if promptElapsed < (promptHot > 0 and 0.05 or 0.25) then return end
+                end
                 promptElapsed = 0
-                addon.hudPromptsDirty = false
             end
             local inCombat = InCombatLockdown()
             if repairs and (inCombat or next(repairs)) then updateCombatMask(origins[unit], repairs, inCombat) end
