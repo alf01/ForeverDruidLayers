@@ -226,7 +226,7 @@ local function createButton(parent, owner, source, side, index, special)
         -- The mouse state of our own button matters only while it is held.
         button:SetScript("OnMouseDown", function(self)
             self.mouseHeld = true
-            parent.pressHeld = true
+            parent.pressHeld, parent.busy = true, true
         end)
         button:SetScript("OnMouseUp", function(self) self.mouseHeld = false end)
         button:SetScript("OnHide", function(self) self.mouseHeld = false end)
@@ -304,14 +304,21 @@ local function drawSelected(button)
 end
 
 -- Press and focus motion only. Returns at once for a settled button.
-local function animate(button, panel, ease, elapsed, canUpdateHitRect)
+local function animate(button, panel, ease, elapsed, settled)
     local pressGoal = button.pressGoal
     if button.press ~= pressGoal then
         button.press = approach(button.press, pressGoal, elapsed / (pressGoal == 1 and 0.04 or 0.085))
     end
     local press = button.press
-    if ease == button.drawnFocus and press == button.drawnPress
-        and not (canUpdateHitRect and button.hitRectDirty) then return end
+    local moved = ease ~= button.drawnFocus or press ~= button.drawnPress
+    if moved and not button.special then button.hitRectDirty = true end
+    if press ~= button.drawnPress then
+        button.highlight:SetAlpha(press)
+        button.highlight:SetShown(press > 0)
+    end
+    -- The mouse area follows once the group has come to rest.
+    local updateHitRect = settled and button.hitRectDirty
+    if not moved and not updateHitRect then return end
     button.drawnFocus, button.drawnPress = ease, press
     local style, art = button.style, button.art
     local size = style.size + style.grow * ease - 3 * press
@@ -319,15 +326,22 @@ local function animate(button, panel, ease, elapsed, canUpdateHitRect)
     local x = (button.axisX * style.spreadX + panel.pushX) * ease
     local y = (button.axisY * style.spreadY + panel.pushY) * ease - 2 * press
     art:SetPoint("CENTER", button, "CENTER", x, y)
-    if not button.special then
-        if canUpdateHitRect then
-            local inset = (style.size - size) / 2
-            button:SetHitRectInsets(inset + x, inset - x, inset - y, inset + y)
-        end
-        button.hitRectDirty = not canUpdateHitRect
+    if updateHitRect then
+        local inset = (style.size - size) / 2
+        button:SetHitRectInsets(inset + x, inset - x, inset - y, inset + y)
+        button.hitRectDirty = false
     end
-    button.highlight:SetAlpha(press)
-    button.highlight:SetShown(press > 0)
+end
+
+local function moveFocusBackdrop(panel, ease)
+    local backdrop = panel.focusBackdrop
+    if not backdrop or not panel.backdropShown or panel.drawnBackdropFocus == ease then return end
+    local style = panel.buttons[1].style
+    local size = style.size + style.grow * ease
+    backdrop:SetSize(size + 2 * (style.x + style.spreadX * ease) + 44,
+        size + 2 * (style.y + style.spreadY * ease) + 36)
+    backdrop:SetPoint("CENTER", panel, "CENTER", panel.pushX * ease, panel.pushY * ease)
+    panel.drawnBackdropFocus = ease
 end
 
 local function updateFocusBackdrop(panel, ease)
@@ -348,17 +362,12 @@ local function updateFocusBackdrop(panel, ease)
     end
     if not panel.hasVisibleButtons or not state.alpha then
         backdrop:Hide()
+        panel.backdropShown = false
         return
     end
     mirrorAtlas(backdrop, source, state.alpha)
-    if panel.drawnBackdropFocus ~= ease then
-        local style = panel.buttons[1].style
-        local size = style.size + style.grow * ease
-        backdrop:SetSize(size + 2 * (style.x + style.spreadX * ease) + 44,
-            size + 2 * (style.y + style.spreadY * ease) + 36)
-        backdrop:SetPoint("CENTER", panel, "CENTER", panel.pushX * ease, panel.pushY * ease)
-        panel.drawnBackdropFocus = ease
-    end
+    panel.backdropShown = true
+    moveFocusBackdrop(panel, ease)
 end
 
 local function drawObjectCursor(texture)
@@ -408,7 +417,8 @@ end
 
 -- A group is redrawn from the native buttons when something happens to it.
 -- After that it stays responsive for a moment, then falls back to a slow check.
-local hotTime, hotInterval, eventInterval = 0.5, 0.05, 0.1
+local hotTime, hotInterval, eventInterval = 0.35, 0.1, 0.1
+local cooldownInterval, shadowInterval = 0.05, 0.03
 local syncCount, motionCount = 0, 0
 
 local function flyoutOpen()
@@ -417,7 +427,9 @@ end
 
 local function currentBar()
     local unit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
-    return unit and unit.GetActiveBar and unit:GetActiveBar()
+    if unit and unit.GetActiveBar then
+        return unit:GetActiveBar(), unit.GetCurrentPage and unit:GetCurrentPage()
+    end
 end
 
 -- One button of a settled group per frame. The four native slots of a group
@@ -531,9 +543,12 @@ end
 
 local function updatePanel(frame, elapsed, flyoutShown, activeBar)
     if flyoutShown == nil then flyoutShown, activeBar = flyoutOpen(), currentBar() end
-    frame.elapsed = frame.elapsed + elapsed
-    frame.actionElapsed = frame.actionElapsed + elapsed
-    frame.cooldownElapsed = frame.cooldownElapsed + elapsed
+    -- Includes the frames on which the shared handler skipped this group.
+    local passed = elapsed + frame.skipped
+    frame.skipped = 0
+    frame.elapsed = frame.elapsed + passed
+    frame.actionElapsed = frame.actionElapsed + passed
+    frame.cooldownElapsed = frame.cooldownElapsed + passed
     -- The stealth event, the secure slot change and the new action texture
     -- can arrive on different frames, in either order.
     if frame.formSyncRemaining > 0 then
@@ -577,10 +592,17 @@ local function updatePanel(frame, elapsed, flyoutShown, activeBar)
             and (frame.actionRevision ~= actionRevision or frame.stateRevision ~= stateRevision)
         or probe(frame)
     local moving = pressing or frame.focus ~= focusGoal
+    -- The native focus glow fades for a third of a second.
+    local shadowsDue = sync or moving
+    if not shadowsDue and frame.hot > 0 then
+        frame.shadowElapsed = frame.shadowElapsed + elapsed
+        shadowsDue = frame.shadowElapsed >= shadowInterval
+    end
+    if shadowsDue then frame.shadowElapsed = 0 end
     if sync then
         syncPanel(frame)
     else
-        if frame.cooldownRevision ~= cooldownRevision and frame.cooldownElapsed >= hotInterval then
+        if frame.cooldownRevision ~= cooldownRevision and frame.cooldownElapsed >= cooldownInterval then
             frame.cooldownElapsed = 0
             frame.cooldownRevision = cooldownRevision
             for _, button in ipairs(frame.buttons) do
@@ -594,17 +616,21 @@ local function updatePanel(frame, elapsed, flyoutShown, activeBar)
                 if button.drawnFlash > 0 then frame.activeEffects = true end
             end
         end
-        if not moving then return end
     end
-    motionCount = motionCount + 1
-    frame.focus = approach(frame.focus, focusGoal, elapsed * focusSpeed / (focusGoal == 1 and 0.12 or 0.15))
-    local ease = frame.focus * frame.focus * (3 - 2 * frame.focus) * frame.focusGrowth
-    local canUpdateHitRect = not InCombatLockdown()
-    for _, button in ipairs(frame.buttons) do
-        drawShadow(button, frame)
-        animate(button, frame, ease, elapsed, canUpdateHitRect)
+    if moving or sync then
+        motionCount = motionCount + 1
+        frame.focus = approach(frame.focus, focusGoal, elapsed * focusSpeed / (focusGoal == 1 and 0.12 or 0.15))
+        local ease = frame.focus * frame.focus * (3 - 2 * frame.focus) * frame.focusGrowth
+        local settled = frame.focus == focusGoal and not InCombatLockdown()
+        for _, button in ipairs(frame.buttons) do
+            animate(button, frame, ease, elapsed, settled)
+        end
+        if sync then updateFocusBackdrop(frame, ease) else moveFocusBackdrop(frame, ease) end
     end
-    if sync or frame.drawnBackdropFocus ~= ease then updateFocusBackdrop(frame, ease) end
+    if shadowsDue then
+        for _, button in ipairs(frame.buttons) do drawShadow(button, frame) end
+    end
+    frame.busy = moving or frame.hot > 0 or frame.pressHeld or frame.activeEffects or frame.formSyncRemaining > 0
 end
 addon.UpdateHUDPanel = updatePanel
 
@@ -626,16 +652,75 @@ local function setPanelVisible(panel, visible)
     end
     if not dispatcher then
         dispatcher = CreateFrame("Frame")
+        -- Groups at rest away from the active bar take turns, unless the
+        -- bar, the page or a flyout changes. Then every group looks at once.
+        local turn, lastFlyout, lastBar, lastPage = 0, nil, nil, nil
         dispatcher:SetScript("OnUpdate", function(_, elapsed)
-            local flyoutShown, activeBar = flyoutOpen(), currentBar()
+            local flyoutShown, activeBar, page = flyoutOpen(), currentBar()
+            local everyone = not activeBar or flyoutShown ~= lastFlyout or activeBar ~= lastBar or page ~= lastPage
+            lastFlyout, lastBar, lastPage = flyoutShown, activeBar, page
+            turn = (turn + 1) % 3
             for i = #visiblePanels, 1, -1 do
                 local current = visiblePanels[i]
-                if current then updatePanel(current, elapsed, flyoutShown, activeBar) end
+                if current then
+                    if everyone or current.busy or current.bar == activeBar or i % 3 == turn then
+                        updatePanel(current, elapsed, flyoutShown, activeBar)
+                    else
+                        current.skipped = current.skipped + elapsed
+                    end
+                end
             end
         end)
         addon.perfSections[#addon.perfSections + 1] = { "buttons", dispatcher, "OnUpdate" }
     end
     dispatcher:SetShown(#visiblePanels > 0)
+end
+
+-- A copy of a class wheel launcher. The game puts its own launcher back on
+-- the stock spot after every press, so the copy is shown while it is closed.
+function addon.CreateWheelArt(parent, source)
+    local art = CreateFrame("Frame", nil, parent)
+    local size = GamepadActionBarStyleUtil.CIRCULAR_BUTTON_EXPANDED_SIZE or 38
+    art:SetSize(size, size)
+    art:SetFrameLevel(source:GetFrameLevel())
+    local prefix = "gamepad-actionbar-circleslot-"
+    atlasLayer(art, "BACKGROUND", -2, prefix.."dropshadow", 4)
+    local background = art:CreateTexture(nil, "BORDER")
+    background:SetAllPoints(art)
+    local icon = art:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints(art)
+    local mask = art:CreateMaskTexture()
+    mask:SetAtlas("CircleMask")
+    mask:SetPoint("TOPLEFT", 3, -3)
+    mask:SetPoint("BOTTOMRIGHT", -3, 3)
+    icon:AddMaskTexture(mask)
+    atlasLayer(art, "OVERLAY", 0, prefix.."border-normal", 0)
+    local checked = atlasLayer(art, "OVERLAY", 1, prefix.."border-selected", 4)
+    local arrow = art:CreateTexture(nil, "OVERLAY", nil, 2)
+    if source.Arrow then
+        arrow:SetSize(source.Arrow:GetSize())
+        arrow:SetPoint("TOP", 0, source.closedArrowOffset or 4)
+    end
+    art:Hide()
+    function art.Refresh()
+        local native = source.icon
+        local texture = native and native:GetTexture()
+        if not secret(texture) and art.texture ~= texture then
+            icon:SetTexture(texture)
+            art.texture = texture
+        end
+        if native then
+            local red, green, blue = native:GetVertexColor()
+            if not secret(red) and red then icon:SetVertexColor(red, green, blue) end
+            local gray = native:IsDesaturated()
+            if not secret(gray) then icon:SetDesaturated(gray) end
+        end
+        local selected = source:GetChecked()
+        checked:SetShown(not secret(selected) and selected == true)
+        mirrorAtlas(background, source.SlotArt)
+        mirrorAtlas(arrow, source.Arrow)
+    end
+    return art
 end
 
 function addon.HUDCounters()
@@ -676,15 +761,15 @@ function addon.CreateHUDGroup(bar, side, origin, special, direction, split)
     end
     panels[bar][side] = panel
     panel.elapsed, panel.actionElapsed, panel.cooldownElapsed, panel.formSyncRemaining = 0, 0, 0, 0
-    panel.hot, panel.probeIndex = 0, 0
+    panel.hot, panel.probeIndex, panel.skipped, panel.shadowElapsed = 0, 0, 0, 0
     -- Soft-interaction range has no event. Slightly different periods keep
     -- the groups from all being checked on the same frame.
     panelCount = panelCount + 1
-    panel.idleInterval = special and 0.1 or 0.25 + 0.01 * (panelCount % 8)
+    panel.idleInterval = special and 0.1 or 0.45 + 0.01 * (panelCount % 8)
     panelsBySourceGroup[bar[side]] = panel
     panel:SetScript("OnShow", function()
         panel.elapsed = 1
-        panel.hot = hotTime
+        panel.hot, panel.busy = hotTime, true
         addon.hudPromptsDirty = true
         setPanelVisible(panel, true)
     end)
@@ -704,7 +789,7 @@ function addon.SyncFormHUD()
         local panel = panelsBySourceGroup[addon.Group(unit, row)]
         if panel then
             panel.formSyncRemaining = 0.25
-            panel.hot = hotTime
+            panel.hot, panel.busy = hotTime, true
             if panel:IsVisible() then syncFormActions(panel) end
         end
     end
@@ -812,6 +897,7 @@ SlashCmdList.FDLPERF = function()
     measuring = true
     local frames, started = 0, GetTime()
     local syncs, motions = addon.HUDCounters()
+    local repairs = addon.wheelRepairs or 0
     local restore, results = {}, {}
     for _, section in ipairs(addon.perfSections) do
         local name, frame, script = unpack(section)
@@ -844,6 +930,8 @@ SlashCmdList.FDLPERF = function()
         local endSyncs, endMotions, visible = addon.HUDCounters()
         print(("FDL: Total %.4f ms per frame. Game profiler %.4f ms."):format(total / frames,
             C_AddOnProfiler.GetAddOnMetric("ForeverDruidLayers", Enum.AddOnProfilerMetric.RecentAverageTime)))
+        print(("FDL: Class wheels were put back %.1f times per second."):format(
+            ((addon.wheelRepairs or 0) - repairs) / seconds))
         print(("FDL: %.0f FPS, %d groups, %.1f syncs and %.1f redraws per second."):format(
             frames / seconds, visible, (endSyncs - syncs) / seconds, (endMotions - motions) / seconds))
     end)

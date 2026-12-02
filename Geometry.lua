@@ -190,10 +190,11 @@ local positionClassWheel = [[
         elseif opening then
             y = pressedY
         end
-    elseif oldY == pressedY then
+    elseif abs(oldY - pressedY) < 0.1 then
         y = pressedY
     end
-    if relative == origin and oldX == x and oldY == y then return end
+    -- The game returns anchor offsets slightly rounded.
+    if relative == origin and abs(oldX - x) < 0.1 and abs(oldY - y) < 0.1 then return end
     button:ClearAllPoints()
     button:SetPoint("CENTER", origin, "CENTER", x, y)
 ]]
@@ -245,17 +246,69 @@ local function createClassWheelLayout(unit)
         elseif launcher == control:GetFrameRef("Right") then
             control:RunAttribute("position", "Right", true)
         end
+        control:CallMethod("SyncWheels")
+    ]])
+    -- Closing hides the popup first and then puts the launcher back on the
+    -- stock spot, so it has to be out of sight by then.
+    SecureHandlerWrapScript(popup, "OnHide", driver, [[
+        if control:GetAttribute("shifted") then control:CallMethod("SyncWheels", true) end
     ]])
     RegisterStateDriver(driver, "fdlwheelcheck", "[combat] 1; 0")
     local layout = { driver = driver, entries = entries, origin = origin }
-    local poller = CreateFrame("Frame", nil, driver)
-    poller:SetScript("OnUpdate", function()
-        if not layout.shifted or InCombatLockdown() then return end
+    for _, entry in pairs(entries) do
+        entry.art = addon.CreateWheelArt and addon.CreateWheelArt(unit, entry.button)
+    end
+    -- Closed: our copy is in place and the native launcher is transparent.
+    -- Open: the native launcher sits in the middle of its wheel.
+    function layout.Sync(closing)
         for _, entry in pairs(entries) do
-            local _, relative, _, x = entry.button:GetPoint(1)
-            if (relative ~= origin or x ~= entry.shiftedX)
-                and entry.button:IsVisible() and not entry.button:IsPopupOpen() then
+            local button, art = entry.button, entry.art
+            if art then
+                local own = layout.shifted and button:IsShown() and (closing or not button:IsPopupOpen()) and true or false
+                local alpha = button:GetAlpha()
+                if not (issecretvalue and issecretvalue(alpha)) then
+                    if own and alpha > 0 then
+                        entry.alpha = alpha
+                        button:SetAlpha(0)
+                    elseif not own and entry.alpha then
+                        if alpha == 0 then button:SetAlpha(entry.alpha) end
+                        entry.alpha = nil
+                    end
+                end
+                if own then art.Refresh() end
+                if art:IsShown() ~= own then art:SetShown(own) end
+            end
+        end
+    end
+    function driver.SyncWheels(_, closing)
+        layout.Sync(closing)
+    end
+    local poller = CreateFrame("Frame", nil, driver)
+    -- The game returns anchor offsets slightly rounded. Restricted code is
+    -- slow, so a wheel that cannot be placed is retried only now and then.
+    local function misplaced(entry)
+        local _, relative, _, x = entry.button:GetPoint(1)
+        return (relative ~= origin or not x or math.abs(x - entry.shiftedX) > 0.1)
+            and entry.button:IsVisible() and not entry.button:IsPopupOpen()
+    end
+    local retry, elapsedSync, popupShown = 0, 0, nil
+    poller:SetScript("OnUpdate", function(_, elapsed)
+        if not layout.shifted then return end
+        -- The secure handlers above report at once. This is the backup.
+        elapsedSync = elapsedSync + elapsed
+        local shown = popup:IsShown()
+        if retry > 0 then retry = retry - elapsed end
+        if shown == popupShown and elapsedSync < 0.1 then return end
+        popupShown, elapsedSync = shown, 0
+        layout.Sync()
+        if retry > 0 or InCombatLockdown() then return end
+        for _, entry in pairs(entries) do
+            if misplaced(entry) then
                 driver:Execute(positionClassWheels)
+                addon.wheelRepairs = (addon.wheelRepairs or 0) + 1
+                for _, placed in pairs(entries) do
+                    if misplaced(placed) then retry = 0.5 end
+                end
                 break
             end
         end
@@ -276,10 +329,12 @@ function addon.ApplyClassWheelSpacing(unit, separation)
         entry.shiftedX = entry.x + x
         layout.driver:SetAttribute(side.."X", entry.shiftedX)
         entry.prompt:SetPoint("CENTER", layout.origin, "CENTER", entry.promptX + x, entry.promptY)
+        if entry.art then entry.art:SetPoint("CENTER", layout.origin, "CENTER", entry.shiftedX, entry.y) end
     end
     layout.shifted = separation ~= 0
     layout.driver:SetAttribute("shifted", layout.shifted)
     layout.driver:Execute(positionClassWheels)
+    layout.Sync()
 end
 
 -- Stock styling can run between combat state-driver passes. Mask the

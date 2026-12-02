@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.15
+
+- Fixed the class wheel button flashing on its stock spot while the wheel is used with **Side Separation**. A copy of the button is shown while the wheel is closed, in and out of combat.
+
+## 1.0.14
+
+- Fixed class wheels being put back in place on every frame when **Side Separation** is not zero. The game returns anchor offsets slightly rounded, and the addon compared them exactly.
+- Resting button groups away from the active bar now take turns. Trigger, page and form changes are still handled on the first frame.
+- Reduced the work done while trigger animations play.
+
 ## 1.0.13
 
 - The custom HUD now redraws when something changes. One shared handler replaces a handler per button group, and idle groups use game events with a slow backup check.
