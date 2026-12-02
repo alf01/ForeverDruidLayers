@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.10
+
+- Batched cooldown notifications across the HUD. Buttons check usability and counts on relevant events, with a twice-per-second fallback. Form and page slot changes still update on the next frame.
+- Reduced repeated slot validation and updates to trigger and targeting artwork at high frame rates.
+
 ## 1.0.9
 
 - Reduced repeated HUD work at high frame rates. Idle buttons reuse their shadow and selection state. Press feedback and focus animations still update every frame.

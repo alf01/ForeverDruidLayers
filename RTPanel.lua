@@ -16,9 +16,10 @@ local function secret(value)
     return issecretvalue and issecretvalue(value)
 end
 
-local function actionSlot(source)
+local function actionSlot(source, knownSlot)
     local slot = source:GetID()
-    if not secret(slot) and type(slot) == "number" and C_GamepadUI.IsValidGamepadActionStorageSlotIndex(slot) then
+    if not secret(slot) and type(slot) == "number"
+        and (slot == knownSlot or C_GamepadUI.IsValidGamepadActionStorageSlotIndex(slot)) then
         return slot
     end
 end
@@ -56,12 +57,20 @@ end
 local function mirrorAtlas(region, source, alpha, useAtlasSize)
     local atlas = source and source:GetAtlas()
     if secret(atlas) or not atlas then
-        region:Hide()
+        if region:IsShown() then region:Hide() end
         return
     end
     if region:GetAtlas() ~= atlas then region:SetAtlas(atlas, useAtlasSize) end
-    region:SetShown(source:IsShown())
-    region:SetAlpha(alpha or source:GetAlpha())
+    local shown = source:IsShown()
+    if region:IsShown() ~= shown then region:SetShown(shown) end
+    alpha = alpha or source:GetAlpha()
+    if secret(alpha) then
+        region:SetAlpha(alpha)
+        region.mirroredAlpha = nil
+    elseif region.mirroredAlpha ~= alpha then
+        region:SetAlpha(alpha)
+        region.mirroredAlpha = alpha
+    end
 end
 
 local function updateCooldown(button, slot)
@@ -81,19 +90,37 @@ local function updateCooldown(button, slot)
     end
 end
 
-local function refreshAction(button, slot)
+local function refreshAction(button, slot, refreshDetails)
     local texture = slot and C_ActionBar.GetActionTexture(slot)
     if secret(texture) then texture = nil end
-    button.icon:SetTexture(texture or nil)
+    if button.actionTexture ~= texture then
+        button.icon:SetTexture(texture or nil)
+        button.actionTexture = texture
+    elseif not refreshDetails then
+        return
+    end
     local count = texture and C_ActionBar.GetActionDisplayCount(slot)
     button.count:SetText(not secret(count) and count or "")
     local usable = texture and C_ActionBar.IsUsableAction(slot)
     button.icon:SetDesaturated(not secret(usable) and usable == false)
-    if button.cooldownDirty or button.slot ~= slot then
-        updateCooldown(button, texture and slot or nil)
-        button.cooldownDirty = false
-    end
     button.slot = slot
+end
+
+local actionEvents
+local actionRevision, cooldownRevision = 0, 0
+local function watchActions()
+    if actionEvents then return end
+    actionEvents = CreateFrame("Frame")
+    for _, event in ipairs({ "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES",
+        "ACTION_USABLE_CHANGED", "SPELL_UPDATE_ICON", "UPDATE_MACROS", "BAG_UPDATE_DELAYED" }) do
+        actionEvents:RegisterEvent(event)
+    end
+    actionEvents:SetScript("OnEvent", function(_, event)
+        if event ~= "ACTIONBAR_UPDATE_COOLDOWN" then actionRevision = actionRevision + 1 end
+        if event == "ACTIONBAR_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" or event == "ACTIONBAR_SLOT_CHANGED" then
+            cooldownRevision = cooldownRevision + 1
+        end
+    end)
 end
 
 local function createButton(parent, owner, source, side, index, special)
@@ -177,7 +204,6 @@ local function createButton(parent, owner, source, side, index, special)
         cooldown:SetSwipeTexture(circleMask)
     end
     if button.overlay then button.overlay:AddMaskTexture(mask) end
-    button.cooldownDirty = true
     button:SetScript("OnEnter", function(self)
         if not self.slot or self:GetAlpha() == 0 then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -328,8 +354,16 @@ end
 
 local function updatePanel(frame, elapsed)
     frame.elapsed = frame.elapsed + elapsed
+    frame.actionElapsed = frame.actionElapsed + elapsed
     local refresh = frame.elapsed >= 0.05
     if refresh then frame.elapsed = 0 end
+    local actionsDue = frame.actionElapsed >= 0.5 or (refresh and frame.actionRevision ~= actionRevision)
+    local cooldownsDue = refresh and frame.cooldownRevision ~= cooldownRevision
+    if actionsDue then
+        frame.actionElapsed = 0
+        frame.actionRevision = actionRevision
+    end
+    if cooldownsDue then frame.cooldownRevision = cooldownRevision end
     local fallback = false
     for _, button in ipairs(frame.buttons) do
         local source = button.source
@@ -346,15 +380,20 @@ local function updatePanel(frame, elapsed)
     for _, button in ipairs(frame.buttons) do
         local source = button.source
         local slot
-        if not button.special then slot = actionSlot(source) end
+        if not button.special then slot = actionSlot(source, not actionsDue and button.slot) end
         local visible = (button.special or slot ~= nil) and not fallback and source:IsShown()
         if button.special then
             if refresh or button.visible ~= visible then
                 refreshSpecialTexture(button.icon, source.SpecialActionIcon, source:GetAttribute("unit"), button.interaction)
                 refreshSpecialTexture(button.overlay, source.IconOverlay)
             end
-        elseif refresh or button.slot ~= slot or button.cooldownDirty then
-            refreshAction(button, slot)
+        else
+            local slotChanged = button.slot ~= slot or button.visible ~= visible
+            local oldTexture = button.actionTexture
+            if refresh or slotChanged or actionsDue then refreshAction(button, slot, slotChanged or actionsDue) end
+            if slotChanged or cooldownsDue or oldTexture ~= button.actionTexture then
+                updateCooldown(button, button.actionTexture and slot or nil)
+            end
         end
         if refresh or button.visible ~= visible then
             mirrorAtlas(button.background, source.SlotArt)
@@ -419,15 +458,10 @@ function addon.CreateHUDGroup(bar, side, origin, special, direction, split)
         if sibling then sibling.sibling = panel end
     end
     panels[bar][side] = panel
-    panel.elapsed = 0
+    panel.elapsed, panel.actionElapsed = 0, 0
     panel:SetScript("OnUpdate", updatePanel)
     if not special then
-        panel:SetScript("OnEvent", function(self)
-            for _, button in ipairs(self.buttons) do button.cooldownDirty = true end
-        end)
-        panel:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
-        panel:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
-        panel:RegisterEvent("SPELL_UPDATE_CHARGES")
+        watchActions()
     end
     updatePanel(panel, 0)
 end
