@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.11
+
+- Settled HUD groups skip full visual updates between 50 ms checks. Button presses and trigger animations still respond frame by frame, including when a trigger is held.
+- Reuse prompt anchors between checks and refresh prompts on modifier, combat and panel transitions.
+
 ## 1.0.10
 
 - Batched cooldown notifications across the HUD. Buttons check usability and counts on relevant events, with a twice-per-second fallback. Form and page slot changes still update on the next frame.

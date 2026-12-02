@@ -614,7 +614,20 @@ local function refresh(screen, split, ownPanels)
         local updateShoulders = ownPanels and addon.CreateHUDShoulderPrompts
             and addon.CreateHUDShoulderPrompts(watcher, unit)
         local repairs = screen == GamepadMainActionBarFrame and split and not ownPanels and {} or nil
-        watcher:SetScript("OnUpdate", function()
+        local promptElapsed = 0
+        if ownPanels then
+            watcher:RegisterEvent("MODIFIER_STATE_CHANGED")
+            watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+            watcher:RegisterEvent("PLAYER_REGEN_DISABLED")
+            watcher:SetScript("OnEvent", function() addon.hudPromptsDirty = true end)
+        end
+        watcher:SetScript("OnUpdate", function(_, elapsed)
+            if ownPanels then
+                promptElapsed = promptElapsed + elapsed
+                if promptElapsed < 0.05 and not addon.hudPromptsDirty then return end
+                promptElapsed = 0
+                addon.hudPromptsDirty = false
+            end
             local inCombat = InCombatLockdown()
             if repairs and (inCombat or next(repairs)) then updateCombatMask(origins[unit], repairs, inCombat) end
             if prompts then updateTriggerPrompts(unit, prompts, repairs, ownPanels) end

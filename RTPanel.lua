@@ -220,12 +220,15 @@ local function approach(value, goal, step)
     return math.max(value - step, goal)
 end
 
+local function pressTarget(button)
+    return (button.source:GetButtonState() == "PUSHED" or button:GetButtonState() == "PUSHED") and 1 or 0
+end
+
 local function animate(button, panel, ease, elapsed, canUpdateHitRect)
     local source = button.source
-    local pressed = source:GetButtonState() == "PUSHED" or button:GetButtonState() == "PUSHED"
-    local pressGoal = pressed and 1 or 0
+    local pressGoal = pressTarget(button)
     if button.press ~= pressGoal then
-        button.press = approach(button.press, pressGoal, elapsed / (pressed and 0.04 or 0.085))
+        button.press = approach(button.press, pressGoal, elapsed / (pressGoal == 1 and 0.04 or 0.085))
     end
     local checked = source.GetChecked and source:GetChecked()
     checked = not secret(checked) and checked == true
@@ -352,10 +355,40 @@ local function refreshSpecialTexture(texture, source, unit, interactionButton)
     end
 end
 
+local function needsImmediateUpdate(frame)
+    for _, button in ipairs(frame.buttons) do
+        if button.press ~= pressTarget(button) then return true end
+        local source = button.source
+        if button.visible then
+            local alpha = source:GetAlpha()
+            if not secret(alpha) and alpha > 0 then return true end
+        end
+        if button.slot then
+            local id = source:GetID()
+            if secret(id) or id ~= button.slot then return true end
+        end
+    end
+    return false
+end
+
 local function updatePanel(frame, elapsed)
     frame.elapsed = frame.elapsed + elapsed
     frame.actionElapsed = frame.actionElapsed + elapsed
     local refresh = frame.elapsed >= 0.05
+    local focusGoal = frame:GetParent():GetWidth() > 235 and 1 or 0
+    local flyoutShown = GamepadSpellFlyout and GamepadSpellFlyout:IsShown()
+    local transition = frame.focusGoal ~= focusGoal or frame.flyoutShown ~= flyoutShown
+    if transition then
+        frame.focusGoal = focusGoal
+        frame.flyoutShown = flyoutShown
+        addon.hudPromptsDirty = true
+    end
+    -- Input is sampled every frame, including a one-frame tap. A settled
+    -- group can skip artwork and layout until its next sync or native change.
+    if elapsed > 0 and not refresh and not transition and not frame.activeEffects
+        and frame.focus == focusGoal and not needsImmediateUpdate(frame) then
+        return
+    end
     if refresh then frame.elapsed = 0 end
     local actionsDue = frame.actionElapsed >= 0.5 or (refresh and frame.actionRevision ~= actionRevision)
     local cooldownsDue = refresh and frame.cooldownRevision ~= cooldownRevision
@@ -372,11 +405,11 @@ local function updatePanel(frame, elapsed)
             break
         end
     end
-    local focused = frame:GetParent():GetWidth() > 235
-    frame.focus = approach(frame.focus, focused and 1 or 0, elapsed * focusSpeed / (focused and 0.12 or 0.15))
+    frame.focus = approach(frame.focus, focusGoal, elapsed * focusSpeed / (focusGoal == 1 and 0.12 or 0.15))
     local ease = frame.focus * frame.focus * (3 - 2 * frame.focus) * frame.focusGrowth
     local canUpdateHitRect = not InCombatLockdown()
     frame.hasVisibleButtons = false
+    frame.activeEffects = false
     for _, button in ipairs(frame.buttons) do
         local source = button.source
         local slot
@@ -419,9 +452,11 @@ local function updatePanel(frame, elapsed)
         end
         local ownAlpha = visible and (button.sourceAlpha or 1) or 0
         if button:GetAlpha() ~= ownAlpha then button:SetAlpha(ownAlpha) end
+        if button.visible ~= visible then addon.hudPromptsDirty = true end
         button.visible = visible
         frame.hasVisibleButtons = frame.hasVisibleButtons or visible
         animate(button, frame, ease, elapsed, canUpdateHitRect)
+        if button.drawnFlash > 0 then frame.activeEffects = true end
     end
     updateFocusBackdrop(frame, ease)
 end
@@ -460,6 +495,11 @@ function addon.CreateHUDGroup(bar, side, origin, special, direction, split)
     panels[bar][side] = panel
     panel.elapsed, panel.actionElapsed = 0, 0
     panel:SetScript("OnUpdate", updatePanel)
+    panel:SetScript("OnShow", function()
+        panel.elapsed = 0.05
+        addon.hudPromptsDirty = true
+    end)
+    panel:SetScript("OnHide", function() addon.hudPromptsDirty = true end)
     if not special then
         watchActions()
     end
