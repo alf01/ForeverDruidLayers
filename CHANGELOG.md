@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.9
+
+- Reduced repeated HUD work at high frame rates. Idle buttons reuse their shadow and selection state. Press feedback and focus animations still update every frame.
+
 ## 1.0.8
 
 - Added the custom controller HUD and its settings to all classes. Other classes use WoW's native action pages and stance slots.

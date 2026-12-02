@@ -197,7 +197,10 @@ end
 local function animate(button, panel, ease, elapsed, canUpdateHitRect)
     local source = button.source
     local pressed = source:GetButtonState() == "PUSHED" or button:GetButtonState() == "PUSHED"
-    button.press = approach(button.press, pressed and 1 or 0, elapsed / (pressed and 0.04 or 0.085))
+    local pressGoal = pressed and 1 or 0
+    if button.press ~= pressGoal then
+        button.press = approach(button.press, pressGoal, elapsed / (pressed and 0.04 or 0.085))
+    end
     local checked = source.GetChecked and source:GetChecked()
     checked = not secret(checked) and checked == true
     local flash = source.CooldownFlash
@@ -213,18 +216,36 @@ local function animate(button, panel, ease, elapsed, canUpdateHitRect)
         button.readyFlash:SetTexCoord(flash.Flipbook:GetTexCoord())
     end
     if button.nativeFocus then
-        button.focusShadow:SetShown(button.nativeFocus:IsShown())
-        button.focusShadow:SetAlpha(button.nativeFocus:GetAlpha())
-        button.shadow:SetShown(not button.nativeFocus:IsShown())
-    else
+        local shown = button.nativeFocus:IsShown()
+        if button.drawnShadowShown ~= shown then
+            button.drawnShadowShown = shown
+            button.focusShadow:SetShown(shown)
+            button.shadow:SetShown(not shown)
+        end
+        if shown then
+            local alpha = button.nativeFocus:GetAlpha()
+            if secret(alpha) then
+                button.focusShadow:SetAlpha(alpha)
+                button.drawnShadowAlpha = nil
+            elseif button.drawnShadowAlpha ~= alpha then
+                button.focusShadow:SetAlpha(alpha)
+                button.drawnShadowAlpha = alpha
+            end
+        end
+    elseif panel.focus ~= button.drawnShadowFocus then
+        button.drawnShadowFocus = panel.focus
         button.focusShadow:SetAlpha(panel.focus * 0.4)
         button.shadow:SetAlpha(1 - panel.focus)
     end
-    button.checked:SetShown(checked or (source.CheckedTexture and source.CheckedTexture:IsShown()) or false)
+    local selected = checked or (source.CheckedTexture and source.CheckedTexture:IsShown()) or false
+    if button.drawnChecked ~= selected then
+        button.drawnChecked = selected
+        button.checked:SetShown(selected)
+    end
     local press = button.press
-    if ease == button.drawnFocus and press == button.drawnPress and checked == button.drawnChecked
+    if ease == button.drawnFocus and press == button.drawnPress
         and not (canUpdateHitRect and button.hitRectDirty) then return end
-    button.drawnFocus, button.drawnPress, button.drawnChecked = ease, press, checked
+    button.drawnFocus, button.drawnPress = ease, press
     local style, art = button.style, button.art
     local size = style.size + style.grow * ease - 3 * press
     art:SetSize(size, size)
@@ -312,7 +333,10 @@ local function updatePanel(frame, elapsed)
     local fallback = false
     for _, button in ipairs(frame.buttons) do
         local source = button.source
-        if source.IsPopupOpen and source:IsPopupOpen() then fallback = true end
+        if source.IsPopupOpen and source:IsPopupOpen() then
+            fallback = true
+            break
+        end
     end
     local focused = frame:GetParent():GetWidth() > 235
     frame.focus = approach(frame.focus, focused and 1 or 0, elapsed * focusSpeed / (focused and 0.12 or 0.15))
@@ -321,7 +345,8 @@ local function updatePanel(frame, elapsed)
     frame.hasVisibleButtons = false
     for _, button in ipairs(frame.buttons) do
         local source = button.source
-        local slot = actionSlot(source)
+        local slot
+        if not button.special then slot = actionSlot(source) end
         local visible = (button.special or slot ~= nil) and not fallback and source:IsShown()
         if button.special then
             if refresh or button.visible ~= visible then

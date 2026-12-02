@@ -462,13 +462,14 @@ local function reconcile(unit, driver)
                 end
             end
         end
-        for j = 1, 4 do
-            local button = bar[side]["ActionButton"..j]
-            local point, relative, edge, x, y = button:GetPoint(1)
-            if not entry.ownPanel and point == "CENTER" and relative == bar and edge == "CENTER" and origin:IsVisible() then
-                fixes[#fixes+1] = ([[do local b=self:GetFrameRef("button%d%d")
+        if not entry.ownPanel and origin:IsVisible() then
+            for j, button in ipairs(entry.buttons) do
+                local point, relative, edge, x, y = button:GetPoint(1)
+                if point == "CENTER" and relative == bar and edge == "CENTER" then
+                    fixes[#fixes+1] = ([[do local b=self:GetFrameRef("button%d%d")
                     b:ClearAllPoints()
                     b:SetPoint("CENTER",self:GetFrameRef("motion%d"),"CENTER",%.12g,%.12g) end]]):format(i,j,i,x,y)
+                end
             end
         end
     end
