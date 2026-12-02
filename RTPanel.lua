@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local panels = {}
+local panelsBySourceGroup = {}
 local axes = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } }
 local styles = {
     Left = { size = 32, grow = 8, x = 34, y = 17, spreadX = 10, spreadY = 6, stockPushX = -17 },
@@ -355,6 +356,19 @@ local function refreshSpecialTexture(texture, source, unit, interactionButton)
     end
 end
 
+local function syncFormActions(frame)
+    for _, button in ipairs(frame.buttons) do
+        local slot = actionSlot(button.source, button.slot)
+        local changed = slot ~= button.slot
+        local oldTexture = button.actionTexture
+        refreshAction(button, slot, changed)
+        if changed or oldTexture ~= button.actionTexture then
+            updateCooldown(button, button.actionTexture and slot or nil)
+            frame.elapsed = 0.05
+        end
+    end
+end
+
 local function needsImmediateUpdate(frame)
     for _, button in ipairs(frame.buttons) do
         if button.press ~= pressTarget(button) then return true end
@@ -374,6 +388,12 @@ end
 local function updatePanel(frame, elapsed)
     frame.elapsed = frame.elapsed + elapsed
     frame.actionElapsed = frame.actionElapsed + elapsed
+    -- The stealth event, the secure slot change and the new action texture
+    -- can arrive on different frames, in either order.
+    if frame.formSyncRemaining > 0 then
+        frame.formSyncRemaining = frame.formSyncRemaining - elapsed
+        syncFormActions(frame)
+    end
     local refresh = frame.elapsed >= 0.05
     local focusGoal = frame:GetParent():GetWidth() > 235 and 1 or 0
     local flyoutShown = GamepadSpellFlyout and GamepadSpellFlyout:IsShown()
@@ -493,7 +513,8 @@ function addon.CreateHUDGroup(bar, side, origin, special, direction, split)
         if sibling then sibling.sibling = panel end
     end
     panels[bar][side] = panel
-    panel.elapsed, panel.actionElapsed = 0, 0
+    panel.elapsed, panel.actionElapsed, panel.formSyncRemaining = 0, 0, 0
+    panelsBySourceGroup[bar[side]] = panel
     panel:SetScript("OnUpdate", updatePanel)
     panel:SetScript("OnShow", function()
         panel.elapsed = 0.05
@@ -504,6 +525,18 @@ function addon.CreateHUDGroup(bar, side, origin, special, direction, split)
         watchActions()
     end
     updatePanel(panel, 0)
+end
+
+function addon.SyncFormHUD()
+    local unit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
+    if not unit or not unit.actionBars then return end
+    for row = 1, 3 do
+        local panel = panelsBySourceGroup[addon.Group(unit, row)]
+        if panel then
+            panel.formSyncRemaining = 0.25
+            if panel:IsVisible() then syncFormActions(panel) end
+        end
+    end
 end
 
 function addon.ApplyHUDSpacing(split, compact, separation, spread, axisBalance, focusGrowth)

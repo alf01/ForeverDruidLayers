@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.12
+
+- Form buttons repaint as soon as a form or Prowl change is reported. Icons that arrive a few frames later are picked up on their first available frame.
+
 ## 1.0.11
 
 - Settled HUD groups skip full visual updates between 50 ms checks. Button presses and trigger animations still respond frame by frame, including when a trigger is held.

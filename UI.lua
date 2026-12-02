@@ -341,4 +341,8 @@ events:SetScript("OnEvent", function(self, event, cvar)
         repairOptions()
     end
     refresh()
+    if independentPanels and formLayers and (event == "UPDATE_STEALTH" or event == "UPDATE_SHAPESHIFT_FORM"
+        or event == "UPDATE_BONUS_ACTIONBAR") and addon.IsEnabledForPlayer() then
+        addon.SyncFormHUD()
+    end
 end)
