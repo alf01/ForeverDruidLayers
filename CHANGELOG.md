@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.17
+
+- The LB and RB targeting prompts stay still while the groups under them animate or the targeting bars open and close. They still follow the spacing sliders.
+
 ## 1.0.16
 
 - Icons no longer stick out slightly around their frames in the custom HUD.

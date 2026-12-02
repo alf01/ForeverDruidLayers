@@ -1,0 +1,12 @@
+package-as: ForeverDruidLayers
+
+enable-nolib-creation: no
+
+ignore:
+  - README.md
+  - ROADMAP.md
+  - docs
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

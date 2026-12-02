@@ -838,6 +838,14 @@ function addon.GetHUDGroupPromptAnchor(bar, side, index)
     if button and button.visible and button.art:IsVisible() then return button.art end
 end
 
+-- The native targeting prompts never move. Place ours above the top button
+-- of the expanded group, measured from the still center of that group.
+local function shoulderOffset(panel)
+    local style, growth = panel.buttons[1].style, panel.focusGrowth
+    return panel.pushX * growth,
+        style.y + (style.spreadY + panel.pushY) * growth + (style.size + style.grow * growth) / 2 + 9
+end
+
 local shoulderBars = { "friendlyTargetingBar", "hostileTargetingBar", "shortcutsBar", "stanceBar", "topBar" }
 
 function addon.CreateHUDShoulderPrompts(watcher, unit)
@@ -868,10 +876,21 @@ function addon.CreateHUDShoulderPrompts(watcher, unit)
             local target = nil
             for _, name in ipairs(shoulderBars) do
                 local bar = bars[name]
-                if bar and bar:IsVisible() and (name ~= "stanceBar" or bar:GetParent() == bars.topBar:GetParent()) then
-                    target = addon.GetHUDGroupPromptAnchor(bar, side, 2)
-                    if target then break end
+                local panel = bar and panels[bar] and panels[bar][side]
+                if panel and panel.hasVisibleButtons and bar:IsVisible()
+                    and (name ~= "stanceBar" or bar:GetParent() == bars.topBar:GetParent()) then
+                    target = panel
+                    break
                 end
+            end
+            -- The targeting bars take the place of the top bar. One anchor for
+            -- all of them, and a moment without any bar changes nothing.
+            if target then
+                target = panels[bars.topBar] and panels[bars.topBar][side] or target
+                layers.seen = GetTime()
+            elseif layers.anchor and GetTime() - layers.seen < 0.1 then
+                target = layers.anchor
+                addon.hudPromptsDirty = true
             end
             for _, layer in ipairs(layers) do
                 local source, texture = layer.source, layer.texture
@@ -884,10 +903,12 @@ function addon.CreateHUDShoulderPrompts(watcher, unit)
                     source:SetAlpha(layer.alpha)
                 end
             end
-            if target ~= layers.anchor then
-                layers.anchor = target
+            local x, y
+            if target then x, y = shoulderOffset(target) end
+            if target ~= layers.anchor or x ~= layers.x or y ~= layers.y then
+                layers.anchor, layers.x, layers.y = target, x, y
                 layers.frame:SetShown(target ~= nil)
-                if target then layers.frame:SetPoint("BOTTOM", target, "TOP", 0, 9) end
+                if target then layers.frame:SetPoint("BOTTOM", target, "CENTER", x, y) end
             end
         end
     end
